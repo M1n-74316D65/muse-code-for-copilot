@@ -25,6 +25,65 @@ export function toMuseModels(models: ApiModel[]): MuseModel[] {
   return models.filter((m) => !isContributorModel(m.id)).flatMap(toMuseModel);
 }
 
+export interface MspCatalogRow {
+  modelId?: string;
+  displayLabel?: string;
+  contextLimit?: number | null;
+  outputLimit?: number | null;
+  defaultReasoningEffort?: string;
+  variants?: string[] | unknown;
+  reasoningEffortVariants?: Array<{ tier: string }>;
+}
+
+// Map an MSP `model/list` row (CLI backend) into the Copilot model shape.
+export function toMuseModelsFromCatalog(rows: MspCatalogRow[]): MuseModel[] {
+  return rows.filter((r) => !isContributorModel(r.modelId ?? '')).flatMap(toCatalogModel);
+}
+
+function toCatalogModel(row: MspCatalogRow): MuseModel[] {
+  const id = row.modelId;
+  const context = row.contextLimit ?? 0;
+  const output = row.outputLimit ?? 0;
+  if (!id || context <= 0 || output <= 0) return [];
+  const efforts = catalogEfforts(row);
+  return [
+    {
+      id,
+      name: row.displayLabel || titleCase(id),
+      family: id.split('-').slice(0, 2).join('-'),
+      version: id,
+      ...tokenLimits(context, output),
+      // CLI backend v1 bridges neither Copilot tool calls nor images, and the
+      // MSP catalog carries no modality data: claim neither capability.
+      capabilities: { toolCalling: false, imageInput: false },
+      isBYOK: true,
+      configurationSchema: catalogEffortSchema(efforts, row.defaultReasoningEffort),
+    },
+  ];
+}
+
+function catalogEfforts(row: MspCatalogRow): string[] {
+  if (Array.isArray(row.variants)) return row.variants.filter((v): v is string => typeof v === 'string');
+  return (row.reasoningEffortVariants ?? []).map((v) => v.tier).filter(Boolean);
+}
+
+function catalogEffortSchema(efforts: string[], liveDefault?: string): EffortSchema | undefined {
+  if (efforts.length === 0) return undefined;
+  const hasDefault = liveDefault !== undefined && efforts.includes(liveDefault);
+  return {
+    properties: {
+      reasoningEffort: {
+        type: 'string',
+        title: 'Reasoning Effort',
+        enum: hasDefault ? efforts : ['auto', ...efforts],
+        enumItemLabels: hasDefault ? efforts.map(titleCase) : ['Auto', ...efforts.map(titleCase)],
+        default: hasDefault ? (liveDefault as string) : 'auto',
+        group: 'navigation',
+      },
+    },
+  };
+}
+
 function toMuseModel({ id, metadata }: ApiModel): MuseModel[] {
   const meta = metadata?.['muse-code'];
   if (!isUsable(meta)) return [];

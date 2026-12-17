@@ -1,8 +1,8 @@
 {
   "name": "muse-code-for-copilot",
   "displayName": "Muse Code: Copilot Provider (Fork: Contributor OFF)",
-  "description": "Use your Meta Muse Code subscription in GitHub Copilot Chat. Fork with Contributor mode OFF: contributor-lane models are hidden and blocked, so Meta does not train on your content through this extension.",
-  "version": "0.2.0",
+  "description": "Use your Meta Muse Code subscription in GitHub Copilot Chat. Fork that hides and blocks contributor-lane model IDs; also turn Contributor mode off in the Muse Code CLI (/settings) on each computer, as subscription training is governed there.",
+  "version": "0.3.0",
   "type": "module",
   "publisher": "DenizhanDaklr",
   "license": "MIT",
@@ -32,7 +32,7 @@
   "activationEvents": [
     "onStartupFinished"
   ],
-  "main": "./out/extension.js",
+  "main": "./dist/extension.js",
   "extensionKind": [
     "workspace",
     "ui"
@@ -45,6 +45,27 @@
         "managementCommand": "museCode.manage"
       }
     ],
+    "configuration": {
+      "title": "Muse Code",
+      "properties": {
+        "museCode.backend": {
+          "type": "string",
+          "scope": "machine",
+          "enum": [
+            "direct",
+            "muse-cli"
+          ],
+          "default": "direct",
+          "description": "Backend: direct Meta API (no CLI needed, contributor controlled by model-ID filtering) or muse-cli (official Muse CLI via muse serve, contributor pinned off with --contributor-mode off)."
+        },
+        "museCode.musePath": {
+          "type": "string",
+          "scope": "machine",
+          "default": "muse",
+          "description": "Path to the Muse CLI binary used by the muse-cli backend."
+        }
+      }
+    },
     "commands": [
       {
         "command": "museCode.manage",
@@ -61,10 +82,12 @@
     ]
   },
   "scripts": {
-    "vscode:prepublish": "npm run compile",
+    "vscode:prepublish": "npm run bundle",
     "compile": "tsc -p ./",
+    "bundle": "esbuild src/extension.ts --bundle --platform=node --format=esm --external:vscode --outfile=dist/extension.js",
     "watch": "tsc -watch -p ./",
     "lint": "eslint src",
+    "test": "npm run compile && node --test test/",
     "package": "vsce package"
   },
   "devDependencies": {
@@ -73,7 +96,11 @@
     "@typescript-eslint/eslint-plugin": "8.53.0",
     "@typescript-eslint/parser": "8.53.0",
     "@vscode/vsce": "^4.0.0",
+    "esbuild": "^0.28.2",
     "eslint": "9.39.2",
     "typescript": "5.9.3"
+  },
+  "dependencies": {
+    "@muse-code/sdk": "^1.4.28"
   }
 }

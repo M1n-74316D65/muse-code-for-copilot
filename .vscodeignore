@@ -4,3 +4,9 @@
 tsconfig.json
 eslint.config.js
 src/**
+test/**
+out/**
+node_modules/**
+*.vsix
+artifacts/**
+dist/**/*.map

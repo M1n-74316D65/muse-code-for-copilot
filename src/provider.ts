@@ -1,11 +1,17 @@
 import * as vscode from 'vscode';
 import type { Auth } from './auth.js';
+import { currentBackend, currentMusePath } from './config.js';
 import { appendToolCall, toOpenAIMessages, toOpenAITool, toToolCallParts, type PendingCall } from './convert.js';
 import { fetchModels, HttpError, streamChat, type ChatChunk } from './meta.js';
-import { isContributorModel, toMuseModels, type MuseModel } from './models.js';
+import { isContributorModel, toMuseModels, toMuseModelsFromCatalog, type MuseModel, type MspCatalogRow } from './models.js';
+import { MspHost } from './msp/host.js';
+import { runCliTurn } from './msp/turn.js';
 
-const MODELS_KEY = 'museCode.models';
 const CHARS_PER_TOKEN_KEY = 'museCode.charsPerToken';
+
+function modelsKey(): string {
+  return currentBackend() === 'muse-cli' ? 'museCode.models.cli' : 'museCode.models';
+}
 
 type Options = vscode.ProvideLanguageModelChatResponseOptions & {
   readonly modelConfiguration?: { readonly reasoningEffort?: string };
@@ -26,17 +32,24 @@ export class MuseChatProvider implements vscode.LanguageModelChatProvider<MuseMo
   readonly onDidChangeLanguageModelChatInformation = this.changed.event;
   private models: MuseModel[];
   private charsPerToken: number;
+  private cliRefreshInFlight?: Promise<void>;
+  private cliTurnQueue: Promise<void> = Promise.resolve();
 
   constructor(
     private readonly state: vscode.Memento,
     private readonly auth: Auth,
     private readonly log: vscode.LogOutputChannel,
   ) {
-    this.models = state.get<MuseModel[]>(MODELS_KEY, []);
+    // Fork: never re-expose a contributor model cached by the original extension.
+    this.models = state.get<MuseModel[]>(modelsKey(), []).filter((m) => !isContributorModel(m.id));
     this.charsPerToken = state.get(CHARS_PER_TOKEN_KEY, 4);
   }
 
   async provideLanguageModelChatInformation(options: vscode.PrepareLanguageModelChatModelOptions): Promise<MuseModel[]> {
+    if (currentBackend() === 'muse-cli') {
+      if (this.models.length === 0) void this.refresh();
+      return this.models;
+    }
     if (await this.auth.getSession()) return this.models;
     if (!options.silent) void this.auth.signIn();
     return [];
@@ -49,6 +62,7 @@ export class MuseChatProvider implements vscode.LanguageModelChatProvider<MuseMo
     progress: vscode.Progress<vscode.LanguageModelResponsePart>,
     token: vscode.CancellationToken,
   ): Promise<void> {
+    if (currentBackend() === 'muse-cli') return this.provideCliResponse(model, messages, options, progress, token);
     const session = await this.auth.getSession();
     if (!session) throw new Error('Not signed in. Run "Muse Code: Sign In".');
     // Fork (David): Contributor mode OFF — refuse contributor-lane models even
@@ -77,12 +91,82 @@ export class MuseChatProvider implements vscode.LanguageModelChatProvider<MuseMo
   }
 
   async refresh(): Promise<void> {
+    if (currentBackend() === 'muse-cli') return this.refreshCli();
     const session = await this.auth.getSession();
     if (!session) return;
     try {
       this.setModels(toMuseModels(await fetchModels(session.apiKey)));
     } catch (error) {
       this.log.warn(`Model refresh failed: ${await this.signOutIfExpired(error)}`);
+    }
+  }
+
+  // Deduped: picker calls and the 30-min timer must not spawn parallel hosts.
+  private refreshCli(): Promise<void> {
+    this.cliRefreshInFlight ??= this.doRefreshCli().finally(() => { this.cliRefreshInFlight = undefined; });
+    return this.cliRefreshInFlight;
+  }
+
+  private async doRefreshCli(): Promise<void> {
+    let host: MspHost | undefined;
+    try {
+      host = await MspHost.start({ museBin: currentMusePath() });
+      if (host.schemaFingerprint) this.log.info(`MSP schema fingerprint: ${host.schemaFingerprint}`);
+      const result = await host.request('model/list', {});
+      this.setModels(toMuseModelsFromCatalog((result.models ?? []) as MspCatalogRow[]));
+      this.log.info('Muse catalog refreshed via muse-cli backend (requested contributor lane: off).');
+    } catch (error) {
+      this.log.warn(`CLI model refresh failed: ${(error as Error).message}`);
+    } finally {
+      await host?.close();
+    }
+  }
+
+  private async provideCliResponse(
+    model: MuseModel,
+    messages: readonly vscode.LanguageModelChatRequestMessage[],
+    options: Options,
+    progress: vscode.Progress<vscode.LanguageModelResponsePart>,
+    token: vscode.CancellationToken,
+  ): Promise<void> {
+    if (isContributorModel(model.id)) {
+      throw new Error(`"${model.id}" is a Contributor model. This fork has Contributor mode off; pick a standard Muse model.`);
+    }
+    // Serialized: two Copilot chats must not run two Muse writers at once.
+    const previous = this.cliTurnQueue;
+    let release!: () => void;
+    this.cliTurnQueue = new Promise<void>((resolve) => { release = resolve; });
+    await previous;
+    try {
+      return await this.doCliResponse(model, messages, options, progress, token);
+    } finally {
+      release();
+    }
+  }
+
+  private async doCliResponse(
+    model: MuseModel,
+    messages: readonly vscode.LanguageModelChatRequestMessage[],
+    options: Options,
+    progress: vscode.Progress<vscode.LanguageModelResponsePart>,
+    token: vscode.CancellationToken,
+  ): Promise<void> {
+    const host = await MspHost.start({ museBin: currentMusePath(), cwd: vscode.workspace.workspaceFolders?.[0]?.uri.fsPath });
+    let cancelTurn: (() => Promise<void>) | undefined;
+    const cancel = token.onCancellationRequested(() => void cancelTurn?.());
+    try {
+      await runCliTurn(host, {
+        modelId: model.id,
+        prompt: cliPrompt(messages),
+        reasoningEffort: reasoningEffort(model, options),
+        workspaceRoot: vscode.workspace.workspaceFolders?.[0]?.uri.fsPath,
+        onText: (text) => progress.report(new vscode.LanguageModelTextPart(text)),
+        isCancelled: () => token.isCancellationRequested,
+        onCancelReady: (fn) => { cancelTurn = fn; },
+      });
+    } finally {
+      cancel.dispose();
+      await host.close();
     }
   }
 
@@ -95,7 +179,7 @@ export class MuseChatProvider implements vscode.LanguageModelChatProvider<MuseMo
   private setModels(models: MuseModel[]): void {
     if (JSON.stringify(models) === JSON.stringify(this.models)) return;
     this.models = models;
-    void this.state.update(MODELS_KEY, models);
+    void this.state.update(modelsKey(), models);
     this.changed.fire();
   }
 
@@ -134,6 +218,21 @@ function reasoningEffort(model: MuseModel, options: Options): string | undefined
 
 function configuredEffort(options: Options): string | undefined {
   return options.modelConfiguration?.reasoningEffort ?? options.configuration?.reasoningEffort;
+}
+
+// CLI backend v1: flatten the Copilot transcript into one text prompt for an
+// ephemeral Muse session. Images and Copilot tool results are not bridged.
+function cliPrompt(messages: readonly vscode.LanguageModelChatRequestMessage[]): string {
+  return messages
+    .flatMap(toOpenAIMessages)
+    .map((m) => `${m.role}: ${cliText(m.content)}`)
+    .join('\n\n');
+}
+
+function cliText(content: string | null | Array<{ type: string; text?: string }>): string {
+  if (typeof content === 'string') return content;
+  if (!content) return '';
+  return content.filter((p) => p.type === 'text').map((p) => p.text ?? '').join('\n');
 }
 
 function buildRequest(model: MuseModel, messages: readonly vscode.LanguageModelChatRequestMessage[], options: Options) {
