@@ -13,8 +13,16 @@ export type MuseModel = vscode.LanguageModelChatInformation & {
 
 type UsableMeta = MuseMeta & { limit: { context: number; output: number } };
 
+// Fork (David): Contributor mode OFF. Contributor-lane models (ids containing
+// "contributor", e.g. muse-spark-1.3-contributor) let Meta train on your
+// prompts, code and responses in exchange for cheaper/extra usage. This fork
+// never registers them in the Copilot picker, so they cannot be selected.
+export function isContributorModel(id: string): boolean {
+  return id.toLowerCase().includes('contributor');
+}
+
 export function toMuseModels(models: ApiModel[]): MuseModel[] {
-  return models.flatMap(toMuseModel);
+  return models.filter((m) => !isContributorModel(m.id)).flatMap(toMuseModel);
 }
 
 function toMuseModel({ id, metadata }: ApiModel): MuseModel[] {

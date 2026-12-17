@@ -1,19 +1,19 @@
 {
   "name": "muse-code-for-copilot",
-  "displayName": "Muse Code: Copilot Provider",
-  "description": "Use your Meta Muse Code subscription in GitHub Copilot Chat.",
-  "version": "0.1.5",
+  "displayName": "Muse Code: Copilot Provider (Fork: Contributor OFF)",
+  "description": "Use your Meta Muse Code subscription in GitHub Copilot Chat. Fork with Contributor mode OFF: contributor-lane models are hidden and blocked, so Meta does not train on your content through this extension.",
+  "version": "0.2.0",
   "type": "module",
   "publisher": "DenizhanDaklr",
   "license": "MIT",
   "icon": "images/icon.png",
   "repository": {
     "type": "git",
-    "url": "https://github.com/zelosleone/Muse-Code-For-Copilot"
+    "url": "https://github.com/M1n-74316D65/Muse-Code-For-Copilot"
   },
-  "homepage": "https://github.com/zelosleone/Muse-Code-For-Copilot#readme",
+  "homepage": "https://github.com/M1n-74316D65/Muse-Code-For-Copilot#readme",
   "bugs": {
-    "url": "https://github.com/zelosleone/Muse-Code-For-Copilot/issues"
+    "url": "https://github.com/M1n-74316D65/Muse-Code-For-Copilot/issues"
   },
   "engines": {
     "vscode": "^1.118.0"

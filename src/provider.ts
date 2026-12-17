@@ -2,7 +2,7 @@ import * as vscode from 'vscode';
 import type { Auth } from './auth.js';
 import { appendToolCall, toOpenAIMessages, toOpenAITool, toToolCallParts, type PendingCall } from './convert.js';
 import { fetchModels, HttpError, streamChat, type ChatChunk } from './meta.js';
-import { toMuseModels, type MuseModel } from './models.js';
+import { isContributorModel, toMuseModels, type MuseModel } from './models.js';
 
 const MODELS_KEY = 'museCode.models';
 const CHARS_PER_TOKEN_KEY = 'museCode.charsPerToken';
@@ -51,6 +51,11 @@ export class MuseChatProvider implements vscode.LanguageModelChatProvider<MuseMo
   ): Promise<void> {
     const session = await this.auth.getSession();
     if (!session) throw new Error('Not signed in. Run "Muse Code: Sign In".');
+    // Fork (David): Contributor mode OFF — refuse contributor-lane models even
+    // if one slips into the cached model list from the original extension.
+    if (isContributorModel(model.id)) {
+      throw new Error(`"${model.id}" is a Contributor model: Meta may train on your content. This fork has Contributor mode off; pick a standard Muse model.`);
+    }
     const request = buildRequest(model, messages, options);
     const turn: Turn = { model, chars: payloadChars(request), calls: new Map(), progress };
     const abort = new AbortController();
