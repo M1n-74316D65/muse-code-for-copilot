@@ -138,6 +138,7 @@ export class MuseChatProvider implements vscode.LanguageModelChatProvider<MuseMo
     this.cliTurnQueue = new Promise<void>((resolve) => { release = resolve; });
     await previous;
     try {
+      if (token.isCancellationRequested) return;
       return await this.doCliResponse(model, messages, options, progress, token);
     } finally {
       release();
@@ -161,6 +162,13 @@ export class MuseChatProvider implements vscode.LanguageModelChatProvider<MuseMo
         reasoningEffort: reasoningEffort(model, options),
         workspaceRoot: vscode.workspace.workspaceFolders?.[0]?.uri.fsPath,
         onText: (text) => progress.report(new vscode.LanguageModelTextPart(text)),
+        onUsage: (usage) => {
+          progress.report(vscode.LanguageModelDataPart.json(
+            { prompt_tokens: usage.promptTokens, completion_tokens: usage.outputTokens },
+            'usage',
+          ));
+          this.log.info(`${model.id}: ${usage.promptTokens} prompt, ${usage.outputTokens} completion (muse-cli)`);
+        },
         isCancelled: () => token.isCancellationRequested,
         onCancelReady: (fn) => { cancelTurn = fn; },
       });

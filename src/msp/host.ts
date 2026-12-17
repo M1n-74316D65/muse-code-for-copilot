@@ -17,6 +17,8 @@ export type MspNotification = { method: string; params?: Record<string, unknown>
 // Minimal MSP host: one `muse serve` child pinned to contributor off.
 // Raw child stderr is never forwarded to logs or errors.
 export class MspHost {
+  private notificationTaken = false;
+
   private constructor(
     private readonly spawned: SpawnedMspConnection,
     readonly initializeResult: Record<string, unknown>,
@@ -28,7 +30,7 @@ export class MspHost {
     const handshake = spawnMspConnection(spawnOptions(resolved, options));
     try {
       const spawned = await withTimeout(
-        handshake.initialize({ clientInfo: { name: 'muse_code_copilot', version: '0.2.0' } }),
+        handshake.initialize({ clientInfo: { name: 'muse_code_copilot', version: '0.3.0' } }),
         options.startupTimeoutMs ?? 20_000,
       );
       assertSchemaVersion(spawned);
@@ -63,7 +65,11 @@ export class MspHost {
     return this.spawned.connection.command(method, params);
   }
 
+  // The SDK keeps a single notification handler: a second registration
+  // would silently replace the first, so refuse it loudly.
   onNotification(handler: (n: MspNotification) => void): void {
+    if (this.notificationTaken) throw new Error('MspHost notification handler already registered.');
+    this.notificationTaken = true;
     this.spawned.connection.onNotification((frame) => {
       handler({ method: (frame as { method: string }).method, params: (frame as { params?: Record<string, unknown> }).params });
     });

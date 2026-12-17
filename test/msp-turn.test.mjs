@@ -7,10 +7,10 @@ function fakeHost(terminal = 'completed') {
     handler: undefined,
     closed: new Promise(() => {}),
     async command(method) {
-      if (method === 'session/start') return { session: { id: 's1' } };
+      if (method === 'session/start') return { session: { sessionId: 's1' } };
       if (method === 'turn/start') {
         setTimeout(() => {
-          this.handler?.({ method: 'item/started', params: { item: { id: 'i1', kind: 'agentMessage' } } });
+          this.handler?.({ method: 'item/started', params: { item: { itemId: 'i1', kind: 'agentMessage' } } });
           this.handler?.({ method: 'item/delta', params: { itemId: 'i1', delta: 'hello ' } });
           this.handler?.({ method: 'item/delta', params: { itemId: 'i1', delta: 'world' } });
           this.handler?.({ method: 'turn/completed', params: { terminal, error: { message: 'boom' } } });
@@ -33,11 +33,11 @@ test('cli turn streams agent text and completes', async () => {
 test('completed item reconciles unstreamed suffix', async () => {
   const host = fakeHost();
   host.command = async (method) => {
-    if (method === 'session/start') return { session: { id: 's1' } };
+    if (method === 'session/start') return { session: { sessionId: 's1' } };
     setTimeout(() => {
-      host.handler?.({ method: 'item/started', params: { item: { id: 'i1', kind: 'agentMessage' } } });
+      host.handler?.({ method: 'item/started', params: { item: { itemId: 'i1', kind: 'agentMessage' } } });
       host.handler?.({ method: 'item/delta', params: { itemId: 'i1', delta: 'hel' } });
-      host.handler?.({ method: 'item/completed', params: { item: { id: 'i1', kind: 'agentMessage', text: 'hello' } } });
+      host.handler?.({ method: 'item/completed', params: { item: { itemId: 'i1', kind: 'agentMessage', text: 'hello' } } });
       host.handler?.({ method: 'turn/completed', params: { terminal: 'completed' } });
     }, 5);
     return { turnId: 't1' };
@@ -49,7 +49,7 @@ test('completed item reconciles unstreamed suffix', async () => {
 
 test('cli turn times out instead of hanging', async () => {
   const host = fakeHost();
-  host.command = async (method) => (method === 'session/start' ? { session: { id: 's1' } } : { turnId: 't1' });
+  host.command = async (method) => (method === 'session/start' ? { session: { sessionId: 's1' } } : { turnId: 't1' });
   await assert.rejects(
     () => runCliTurn(host, { modelId: 'muse-spark-1.3', prompt: 'hi', timeoutMs: 20, onText: () => {}, isCancelled: () => false }),
     /timed out/,

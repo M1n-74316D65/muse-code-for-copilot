@@ -1,4 +1,5 @@
 import { spawn } from 'node:child_process';
+import { statSync } from 'node:fs';
 
 // Contributor lane for the CLI backend: this fork always requests off.
 // Only the `muse serve --contributor-mode` launch flag selects the lane,
@@ -52,20 +53,29 @@ function defaultServeHelpRunner(museBin: string): Promise<ServeHelpResult> {
 
 const flagChecks = new Map<string, Promise<void>>();
 
+function flagCacheKey(museBin: string): string {
+  try {
+    return `${museBin}@${statSync(museBin).mtimeMs}`;
+  } catch {
+    return museBin;
+  }
+}
+
 // Fail closed unless the CLI advertises the flag: never degrade to a
 // silently different billing lane. Raw spawn output is never attached.
-// Successful checks are cached per binary; failures are not.
+// Successful checks are cached per binary build (path + mtime); failures are not.
 export function assertContributorFlagSupported(
   museBin: string,
   runHelp: ServeHelpRunner = defaultServeHelpRunner,
 ): Promise<void> {
-  const cached = flagChecks.get(museBin);
+  const key = flagCacheKey(museBin);
+  const cached = flagChecks.get(key);
   if (cached) return cached;
   const check = checkFlag(museBin, runHelp).catch((error: unknown) => {
-    flagChecks.delete(museBin);
+    flagChecks.delete(key);
     throw error;
   });
-  flagChecks.set(museBin, check);
+  flagChecks.set(key, check);
   return check;
 }
 
